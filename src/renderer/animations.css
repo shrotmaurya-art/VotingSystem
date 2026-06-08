@@ -1,0 +1,166 @@
+/* 
+ * animations.css
+ * Core animation definitions, custom properties, and keyframes for EVM Desktop.
+ */
+
+:root {
+  /* Layout Variables */
+  --sidebar-width: 280px;
+
+  /* Color Variables */
+  --color-navy: #1A1A2E;
+  --color-saffron: #FF6200;
+  --color-india-green: #138808;
+  --color-cream: #F5F0E8;
+  --color-border-key: #D4C9B0;
+  --color-white: #ffffff;
+  --vote-glow-color: rgba(19, 136, 8, 0.6);
+
+  /* Timing Variables */
+  --anim-duration-fast: 200ms;
+  --anim-duration-normal: 400ms;
+  --anim-duration-slow: 600ms;
+  --anim-duration-very-slow: 800ms;
+}
+
+/* ==========================================================================
+   Animations (Keyframes)
+   ========================================================================== */
+
+/* Fade In */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Slide Up & Fade In */
+@keyframes slideUpFade {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Modal Entrance */
+@keyframes modalEntrance {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Draw Checkmark (SVG) */
+@keyframes drawCheckmark {
+  from { stroke-dashoffset: 48; }
+  to { stroke-dashoffset: 0; }
+}
+
+/* Success Bounce */
+@keyframes successBounce {
+  0% { transform: scale(0.8); }
+  50% { transform: scale(1.1); }
+  100% { transform: scale(1); }
+}
+
+/* Error Shake */
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-10px); }
+  40%, 80% { transform: translateX(10px); }
+}
+
+/* Spinner (Border Spin) */
+@keyframes borderSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* Pulse Glow (Vote Button) */
+@keyframes pulseGlow {
+  0% { box-shadow: 0 0 0 0 var(--vote-glow-color); }
+  70% { box-shadow: 0 0 0 10px rgba(19, 136, 8, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(19, 136, 8, 0); }
+}
+
+/* ==========================================================================
+   Utility Classes (Applied dynamically via JS or React lifecycle)
+   ========================================================================== */
+
+/* Motion preferences wrapper */
+@media (prefers-reduced-motion: no-preference) {
+
+  .anim-fade-in {
+    animation: fadeIn var(--anim-duration-very-slow) ease forwards;
+  }
+
+  .anim-slide-up-fade {
+    animation: slideUpFade var(--anim-duration-normal) ease forwards;
+  }
+
+  .anim-modal-entrance {
+    animation: modalEntrance var(--anim-duration-fast) ease-out forwards;
+  }
+
+  /* Applied to candidate rows via staggered inline style delays */
+  .slide-in-row {
+    opacity: 0;
+    transform: translateX(-30px);
+    animation: slideInRow var(--anim-duration-normal) ease forwards;
+  }
+
+  @keyframes slideInRow {
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+
+  /* Applied by IntersectionObserver */
+  .fade-in-section {
+    opacity: 0;
+    transform: translateY(20px);
+    transition: opacity 0.6s ease-out, transform 0.6s ease-out;
+  }
+  .fade-in-section.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .shake-animation {
+    animation: shake 0.4s ease-in-out;
+  }
+
+  .pulse-glow {
+    animation: pulseGlow 2s infinite;
+  }
+
+  .button-click-shrink:active {
+    transform: scale(0.97);
+  }
+}
+
+/* Fallbacks for reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .anim-fade-in,
+  .anim-slide-up-fade,
+  .anim-modal-entrance,
+  .slide-in-row,
+  .fade-in-section {
+    opacity: 1 !important;
+    transform: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+  .shake-animation,
+  .pulse-glow {
+    animation: none !important;
+  }
+}

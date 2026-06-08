@@ -1,0 +1,18 @@
+/* Import Google Fonts: Noto Serif + Noto Sans (per DESIGN.md) */
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600;700&family=Noto+Serif:wght@600;700&display=swap');
+
+@import './animations.css';
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /* Institutional Brutalism overrides — no rounded corners ever */
+  * { border-radius: 0 !important; }
+}
+
+/* Custom Scrollbar for Ledger feel */
+::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar-track { background: #F5F0E8; border-left: 1px solid #D4C9B0; }
+::-webkit-scrollbar-thumb { background: #1A1A2E; }
+::-webkit-scrollbar-thumb:hover { background: #6B7280; }

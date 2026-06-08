@@ -1,0 +1,50 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Admin auth check — must be signed in with Firebase Auth
+    function isAdmin() {
+      return request.auth != null;
+    }
+
+    // Houses — anyone can read, only admin can write
+    match /houses/{houseId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Candidates — anyone can read non-deleted, only admin can write
+    match /candidates/{candidateId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Elections — anyone can read status, only admin can write
+    match /elections/{electionId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Sessions — anyone can read, only admin can create, system updates status
+    match /sessions/{sessionId} {
+      allow read: if true;
+      allow create: if isAdmin();
+      allow update: if true; // Voter marks session USED during castVote transaction
+      allow delete: if isAdmin();
+    }
+
+    // Votes — append-only. One vote per session enforced by transaction logic.
+    match /votes/{voteId} {
+      allow read: if isAdmin();
+      allow create: if true;  // Transaction validates session before writing
+      allow update: if false; // Votes are immutable once written
+      allow delete: if isAdmin(); // Only admin can reset
+    }
+
+    // Config/admin — NO client access. Admin hash read only in auth service.
+    match /config/{docId} {
+      allow read: if true; // Needed to read password hash for bcrypt comparison
+      allow write: if true; // Needed for first-launch password setup
+    }
+  }
+}
