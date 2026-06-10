@@ -101,7 +101,7 @@ export default function CandidateVoteCard({
               : 'bg-gray-300 text-gray-500 cursor-not-allowed border border-gray-400'
           }`}
         >
-          VOTE
+          {isVotingEnabled ? 'VOTE' : 'LOCKED'}
         </button>
       </div>
     </div>

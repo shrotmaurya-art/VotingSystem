@@ -19,14 +19,25 @@ const beepSound = new Howl({ src: ['/sounds/beep.mp3'], volume: 0.8 });
 
 export default function VotingScreen() {
   const { election, loading: electionLoading, error: electionError } = useElection();
-  const { sessionId, isVotingEnabled, loading: sessionLoading } = useVotingSession();
+  const { enabledSessions, isHouseEnabled, getSessionForHouse, loading: sessionLoading } = useVotingSession();
   const { candidates, loading: candidatesLoading, error: candidatesError } = useCandidates();
   const { houses, loading: housesLoading, error: housesError } = useHouses();
 
   const [selectedCandidate, setSelectedCandidate] = useState<Candidate | null>(null);
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [showSuccessOverlay, setShowSuccessOverlay] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [currentTime, setCurrentTime] = useState<string>('');
+  const [isElectionEnded, setIsElectionEnded] = useState(false);
+
+  // Listen for instant IPC signal when election ends
+  useEffect(() => {
+    if (window.electron?.ipcRenderer) {
+      window.electron.ipcRenderer.on('election-ended', () => {
+        setIsElectionEnded(true);
+      });
+    }
+  }, []);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -72,19 +83,34 @@ export default function VotingScreen() {
   // Handlers
   // ---------------------------------------------------------------------------
   const handleVoteClick = (candidate: Candidate) => {
-    if (!isVotingEnabled) return;
+    if (!isHouseEnabled(candidate.houseId) || isElectionEnded) return;
     setSelectedCandidate(candidate);
+    setShowConfirmModal(true);
   };
 
   const handleConfirmVote = async () => {
-    if (!sessionId || !election || !selectedCandidate) return;
+    if (!election || !selectedCandidate) return;
+    const sessionId = getSessionForHouse(selectedCandidate.houseId);
+    if (!sessionId) return;
 
     setIsSubmitting(true);
     try {
       await castVote(sessionId, selectedCandidate.id, election.id);
-      setSelectedCandidate(null);
-      setShowSuccessOverlay(true);
-      beepSound.play();
+      
+      // Close the modal first
+      setShowConfirmModal(false);
+      
+      // Delay showing the success overlay so the modal unmounts completely
+      setTimeout(() => {
+        setShowSuccessOverlay(true);
+        beepSound.play();
+        
+        setTimeout(() => {
+          setShowSuccessOverlay(false);
+          setSelectedCandidate(null);
+        }, 4000);
+      }, 50);
+      
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Vote failed. Please try again.';
       toast.error(message);
@@ -96,11 +122,10 @@ export default function VotingScreen() {
   const handleCancelVote = () => {
     if (isSubmitting) return; 
     setSelectedCandidate(null);
+    setShowConfirmModal(false);
   };
 
-  const handleSuccessComplete = () => {
-    setShowSuccessOverlay(false);
-  };
+
 
   const scrollToHouse = (houseId: string) => {
     const el = document.getElementById(`house-section-${houseId}`);
@@ -177,7 +202,13 @@ export default function VotingScreen() {
           </div>
         </div>
         <div>
-          {isVotingEnabled ? (
+          {isElectionEnded ? (
+            <div className="px-5 py-2 bg-transparent border-2 border-red-500 rounded-full flex items-center gap-2 opacity-80">
+              <span className="text-red-500 font-bold tracking-wider uppercase text-xs">
+                ELECTION ENDED
+              </span>
+            </div>
+          ) : Object.keys(enabledSessions).length > 0 ? (
             <div className="px-5 py-2 bg-transparent border-2 border-[var(--color-india-green)] rounded-full flex items-center gap-2">
               <span className="text-[var(--color-india-green)] font-bold text-sm">✓</span>
               <span className="text-[var(--color-india-green)] font-bold tracking-wider uppercase text-xs">
@@ -258,7 +289,7 @@ export default function VotingScreen() {
                     id={`house-section-${house.id}`}
                     className="flex flex-col fade-in-section"
                   >
-                    <HouseHeaderRow house={house} sectionIndex={sectionIndex + 1} />
+                    <HouseHeaderRow house={house} sectionIndex={sectionIndex + 1} isEnabled={isHouseEnabled(house.id)} />
                     
                     <div className="flex flex-col bg-white border-r border-y border-[var(--color-border-key)]">
                       {/* Left color border for the whole section */}
@@ -268,7 +299,7 @@ export default function VotingScreen() {
                             key={candidate.id}
                             candidate={candidate}
                             house={house}
-                            isVotingEnabled={isVotingEnabled}
+                            isVotingEnabled={isHouseEnabled(house.id) && !isElectionEnded}
                             onVoteClick={handleVoteClick}
                             index={candidateIndex}
                           />
@@ -301,7 +332,7 @@ export default function VotingScreen() {
       <div className="h-1 w-full bg-[var(--color-india-green)] shrink-0 z-50"></div>
 
       {/* ── Modals & Overlays ─────────────────────────────────── */}
-      {selectedCandidate && selectedHouse && (
+      {showConfirmModal && selectedCandidate && selectedHouse && (
         <ConfirmVoteModal
           candidate={selectedCandidate}
           house={selectedHouse}
@@ -312,12 +343,16 @@ export default function VotingScreen() {
       )}
 
       {showSuccessOverlay && (
-        <VoteSuccessOverlay onComplete={handleSuccessComplete} />
+        <VoteSuccessOverlay />
       )}
 
       {/* ── Hidden Admin Access Button ────────────────────────── */}
       <button
-        onClick={() => window.electronAPI.openAdminWindow()}
+        onClick={() => {
+          if (window.electronAPI?.openAdminWindow) {
+            window.electronAPI.openAdminWindow();
+          }
+        }}
         className="absolute bottom-[60px] right-4 p-2 opacity-20 hover:opacity-100 transition-opacity duration-300 z-50 text-[var(--color-navy)]"
         title="Admin Access"
       >

@@ -5,6 +5,10 @@ export default function AdminLayout() {
   const location = useLocation();
 
   const handleLogout = () => {
+    // Re-engage voter kiosk lockdown when logging out
+    if (window.electronAPI?.restoreVoterKiosk) {
+      window.electronAPI.restoreVoterKiosk();
+    }
     // In the future, this will sign out from Firebase
     navigate('/admin/login');
   };

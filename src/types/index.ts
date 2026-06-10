@@ -76,6 +76,8 @@ export interface VotingSession {
   /** Set atomically when the session transitions to USED. */
   usedAt?: Timestamp;
   electionId: string;
+  /** The house this session authorizes voting for. */
+  houseId: string;
 }
 
 /**

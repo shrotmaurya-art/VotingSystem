@@ -7,26 +7,36 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // ---------------------------------------------------------------------------
-// Paths
+// Paths & Globals
 // ---------------------------------------------------------------------------
+process.on('uncaughtException', (error) => {
+  console.error('Uncaught Exception:', error);
+});
+
 process.env.DIST = path.join(__dirname, '../dist');
 process.env.VITE_PUBLIC = app.isPackaged
   ? process.env.DIST
   : path.join(process.env.DIST, '../public');
 
-const VITE_DEV_SERVER_URL = process.env['VITE_DEV_SERVER_URL'];
-
 /** Encrypted session token file path — stored in OS user data directory */
 const TOKEN_FILE_PATH = path.join(app.getPath('userData'), 'session.enc');
 
+let isKioskExitAllowed = false;
+let isAdminModeActive = false;
+
 // ---------------------------------------------------------------------------
-// IPC: Token Storage Handlers
-// These handlers ONLY handle encrypted token operations — nothing else.
+// WINDOW LAYERING:
+// Voter window is always on top during election.
+// Admin is intentionally behind voter window.
+// Use Ctrl+Shift+Q to close voter and see admin.
+// Use Ctrl+Shift+A to bring admin to front temporarily.
+// Use Ctrl+Shift+V to reopen voter window.
 // ---------------------------------------------------------------------------
 
-/**
- * 'store-token' — Encrypts a string via safeStorage and writes to disk.
- */
+// ---------------------------------------------------------------------------
+// IPC: Token Storage Handlers
+// ---------------------------------------------------------------------------
+
 ipcMain.handle('store-token', (_event, token: string): void => {
   if (!safeStorage.isEncryptionAvailable()) {
     throw new Error('safeStorage is not available on this system.');
@@ -35,10 +45,6 @@ ipcMain.handle('store-token', (_event, token: string): void => {
   fs.writeFileSync(TOKEN_FILE_PATH, encrypted);
 });
 
-/**
- * 'get-token' — Reads the encrypted file and decrypts via safeStorage.
- * Returns null if no token file exists.
- */
 ipcMain.handle('get-token', (): string | null => {
   if (!safeStorage.isEncryptionAvailable()) {
     throw new Error('safeStorage is not available on this system.');
@@ -48,24 +54,60 @@ ipcMain.handle('get-token', (): string | null => {
   return safeStorage.decryptString(encrypted);
 });
 
-/**
- * 'clear-token' — Deletes the encrypted token file.
- * Silently ignores ENOENT (file not found).
- */
 ipcMain.handle('clear-token', (): void => {
   try {
     fs.rmSync(TOKEN_FILE_PATH, { force: true });
   } catch (err: unknown) {
-    // Ignore missing file — token is already gone
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
   }
 });
 
-/**
- * 'open-admin-window' — Creates or focuses the admin window on demand.
- */
-ipcMain.handle('open-admin-window', (): void => {
-  createAdminWindow();
+ipcMain.on('open-admin-window', () => {
+  isAdminModeActive = true;
+
+  // Step 1: disable voter alwaysOnTop first
+  if (voterWindow && !voterWindow.isDestroyed()) {
+    voterWindow.setAlwaysOnTop(false);
+    voterWindow.setKiosk(false);
+  }
+
+  // Step 2: handle admin window
+  if (!adminWindow || adminWindow.isDestroyed()) {
+    createAdminWindow();
+    adminWindow?.webContents.once('did-finish-load', () => {
+      adminWindow?.show();
+      adminWindow?.focus();
+      adminWindow?.moveTop();
+    });
+  } else {
+    adminWindow?.restore();
+    adminWindow?.show();
+    adminWindow?.focus();
+    adminWindow?.moveTop();
+  }
+
+  // Step 3: when admin loses focus — restore voter kiosk
+  adminWindow?.once('blur', () => {
+    if (isAdminModeActive) {
+      // admin lost focus — check if we should
+      // restore voter kiosk
+    }
+  });
+});
+
+ipcMain.on('restore-voter-kiosk', () => {
+  isAdminModeActive = false;
+  if (voterWindow && !voterWindow.isDestroyed()) {
+    voterWindow.setAlwaysOnTop(true);
+    voterWindow.setKiosk(true);
+    voterWindow.focus();
+  }
+});
+
+ipcMain.on('election-ended', (): void => {
+  if (voterWindow && !voterWindow.isDestroyed()) {
+    voterWindow.webContents.send('election-ended');
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -75,18 +117,7 @@ let adminWindow: BrowserWindow | null = null;
 let voterWindow: BrowserWindow | null = null;
 
 // ---------------------------------------------------------------------------
-// Helper: Build URL for a given hash route
-// ---------------------------------------------------------------------------
-function getURL(hashRoute: string): string {
-  if (VITE_DEV_SERVER_URL) {
-    return `${VITE_DEV_SERVER_URL}#${hashRoute}`;
-  }
-  // In production, load the bundled index.html with the hash fragment
-  return `file://${path.join(process.env.DIST!, 'index.html')}#${hashRoute}`;
-}
-
-// ---------------------------------------------------------------------------
-// Admin Window — normal resizable window
+// Admin Window
 // ---------------------------------------------------------------------------
 function createAdminWindow(): void {
   if (adminWindow && !adminWindow.isDestroyed()) {
@@ -99,8 +130,14 @@ function createAdminWindow(): void {
     height: 800,
     minWidth: 1024,
     minHeight: 700,
-    resizable: true,
     frame: true,
+    resizable: true,
+    movable: true,
+    minimizable: true,
+    maximizable: true,
+    closable: true,
+    skipTaskbar: false,
+    alwaysOnTop: false,
     icon: path.join(process.env.VITE_PUBLIC!, 'electron-vite.svg'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.mjs'),
@@ -109,15 +146,20 @@ function createAdminWindow(): void {
     },
   });
 
-  adminWindow.loadURL(getURL('/admin/login'));
+  if (app.isPackaged) {
+    adminWindow.loadFile(path.join(__dirname, '../dist/index.html'), { hash: '/admin/login' });
+  } else {
+    adminWindow.loadURL('http://localhost:5173#/admin/login');
+  }
 
-  adminWindow.on('closed', () => {
-    adminWindow = null;
+  adminWindow.on('close', () => {
+    isKioskExitAllowed = true;
+    app.quit();
   });
 }
 
 // ---------------------------------------------------------------------------
-// Voter Window — fullscreen kiosk (kiosk only in production)
+// Voter Window
 // ---------------------------------------------------------------------------
 function createVoterWindow(): void {
   if (voterWindow && !voterWindow.isDestroyed()) {
@@ -125,13 +167,17 @@ function createVoterWindow(): void {
     return;
   }
 
-  const isProduction = app.isPackaged;
-
   voterWindow = new BrowserWindow({
     fullscreen: true,
-    kiosk: isProduction,          // Only lock kiosk in production builds
+    kiosk: true,
     frame: false,
-    alwaysOnTop: isProduction,    // Only pin on top in production builds
+    alwaysOnTop: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    closable: false,
+    skipTaskbar: true,
     icon: path.join(process.env.VITE_PUBLIC!, 'electron-vite.svg'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.mjs'),
@@ -140,13 +186,67 @@ function createVoterWindow(): void {
     },
   });
 
-  voterWindow.loadURL(getURL('/voter'));
+  if (app.isPackaged) {
+    voterWindow.loadFile(path.join(__dirname, '../dist/index.html'), { hash: '/voter' });
+  } else {
+    voterWindow.loadURL('http://localhost:5173#/voter');
+  }
 
-  // Prevent the voter window from being closed by the user
-  voterWindow.on('close', (e) => {
-    // Only block close if it's not being destroyed programmatically
-    if (voterWindow && !voterWindow.isDestroyed()) {
-      e.preventDefault();
+  // Prevent window close via any method
+  voterWindow.on('close', (event) => {
+    if (!isKioskExitAllowed) {
+      event.preventDefault();
+    }
+  });
+
+  voterWindow.on('closed', () => {
+    // Voter is fully closed — bring admin forward
+    if (adminWindow && !adminWindow.isDestroyed()) {
+      adminWindow.show();
+      adminWindow.focus();
+      adminWindow.moveTop();
+      // Force it to front on Windows
+      adminWindow.setAlwaysOnTop(true);
+      setTimeout(() => {
+        if (adminWindow && !adminWindow.isDestroyed()) {
+          adminWindow.setAlwaysOnTop(false);
+        }
+      }, 100);
+    }
+  });
+
+  // Block Alt+F4 and other OS-level shortcuts
+  voterWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.control && input.shift && (input.key === 'q' || input.key === 'Q') && input.type === 'keyDown') {
+      isKioskExitAllowed = true;
+      voterWindow?.setKiosk(false);
+      voterWindow?.setAlwaysOnTop(false);
+      voterWindow?.close();
+      isKioskExitAllowed = false;
+      setTimeout(() => {
+        if (adminWindow && !adminWindow.isDestroyed()) {
+          adminWindow.show();
+          adminWindow.focus();
+          adminWindow.moveTop();
+        }
+      }, 300);
+      return;
+    }
+
+    if (input.alt && input.key === 'F4') {
+      event.preventDefault();
+    }
+    // Block Win key
+    if (input.key === 'Meta') {
+      event.preventDefault();
+    }
+    // Block Alt+Tab (prevent switching)
+    if (input.alt && input.key === 'Tab') {
+      event.preventDefault();
+    }
+    // Block Ctrl+W (close tab)
+    if (input.control && (input.key === 'w' || input.key === 'W')) {
+      event.preventDefault();
     }
   });
 }
@@ -155,29 +255,75 @@ function createVoterWindow(): void {
 // Global Keyboard Shortcuts
 // ---------------------------------------------------------------------------
 function registerShortcuts(): void {
-  // Ctrl+Shift+Q — Exit kiosk mode (destroy voter window only, admin stays)
+  // Ctrl+Shift+Q — close ONLY voter window, keep admin open
   globalShortcut.register('CommandOrControl+Shift+Q', () => {
+    isAdminModeActive = false;
     if (voterWindow && !voterWindow.isDestroyed()) {
-      // Remove the close-prevention listener before destroying
-      voterWindow.removeAllListeners('close');
-      voterWindow.destroy();
-      voterWindow = null;
+      isKioskExitAllowed = true;
+      voterWindow.setKiosk(false);
+      voterWindow.setAlwaysOnTop(false);
+      voterWindow.close();
+      isKioskExitAllowed = false;
+    }
+    setTimeout(() => {
+      if (adminWindow && !adminWindow.isDestroyed()) {
+        adminWindow.show();
+        adminWindow.focus();
+        adminWindow.moveTop();
+      }
+    }, 300);
+  });
+
+  // Ctrl+Shift+V — reopen voter window if it was closed
+  globalShortcut.register('CommandOrControl+Shift+V', () => {
+    isAdminModeActive = false;
+    if (!voterWindow || voterWindow.isDestroyed()) {
+      createVoterWindow();
+    } else {
+      voterWindow.setAlwaysOnTop(true);
+      voterWindow.setKiosk(true);
+      voterWindow.show();
+      voterWindow.focus();
     }
   });
 
-  // Ctrl+Shift+A — Open or focus the admin window
+  // Ctrl+Shift+A — focus admin window (bring to front)
   globalShortcut.register('CommandOrControl+Shift+A', () => {
-    createAdminWindow();
+    isAdminModeActive = true;
+
+    // Disable voter kiosk temporarily
+    if (voterWindow && !voterWindow.isDestroyed()) {
+      voterWindow.setAlwaysOnTop(false);
+      voterWindow.setKiosk(false);
+    }
+
+    if (!adminWindow || adminWindow.isDestroyed()) {
+      createAdminWindow();
+    } else {
+      adminWindow.restore();
+      adminWindow.show();
+      adminWindow.focus();
+      adminWindow.moveTop();
+    }
   });
 }
 
 // ---------------------------------------------------------------------------
 // App Lifecycle
 // ---------------------------------------------------------------------------
+app.on('before-quit', () => {
+  isKioskExitAllowed = true;
+  (app as any).isQuitting = true;
+  BrowserWindow.getAllWindows().forEach((win) => {
+    if (!win.isDestroyed()) {
+      win.destroy();
+    }
+  });
+});
+
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
+  globalShortcut.unregisterAll();
+  app.quit();
 });
 
 app.on('activate', () => {
@@ -204,6 +350,23 @@ app.whenReady().then(() => {
   const menu = Menu.buildFromTemplate(template as any);
   Menu.setApplicationMenu(menu);
 
-  createVoterWindow();
+  createAdminWindow();
+  
+  if (adminWindow) {
+    adminWindow.webContents.once('did-finish-load', () => {
+      // Admin is loaded — now create voter window
+      createVoterWindow();
+      
+      // Give voter window 500ms to load then 
+      // bring admin to front once
+      setTimeout(() => {
+        if (adminWindow && !adminWindow.isDestroyed()) {
+          adminWindow.show();
+          adminWindow.focus();
+        }
+      }, 500);
+    });
+  }
+  
   registerShortcuts();
 });

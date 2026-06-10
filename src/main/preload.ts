@@ -28,6 +28,28 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /**
    * Opens or focuses the Admin Window on demand.
    */
-  openAdminWindow: (): Promise<void> =>
-    ipcRenderer.invoke('open-admin-window'),
+  openAdminWindow: () =>
+    ipcRenderer.send('open-admin-window'),
+
+  /**
+   * Restores the voter kiosk window's alwaysOnTop mode.
+   */
+  restoreVoterKiosk: () =>
+    ipcRenderer.send('restore-voter-kiosk'),
+});
+
+// Also expose standard electron.ipcRenderer for specific channels
+contextBridge.exposeInMainWorld('electron', {
+  ipcRenderer: {
+    send: (channel: string, ...args: any[]) => {
+      if (['election-ended'].includes(channel)) {
+        ipcRenderer.send(channel, ...args);
+      }
+    },
+    on: (channel: string, func: (...args: any[]) => void) => {
+      if (['election-ended'].includes(channel)) {
+        ipcRenderer.on(channel, (_event, ...args) => func(...args));
+      }
+    }
+  }
 });

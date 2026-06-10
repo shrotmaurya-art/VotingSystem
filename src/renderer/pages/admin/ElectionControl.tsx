@@ -2,7 +2,9 @@ import { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { useElection } from '../../../hooks/useElection';
 import { useVotingSession } from '../../../hooks/useVotingSession';
-import { subscribeToRecentSessions, enableNewSession } from '../../../services/firebase/voting';
+import { useHouses } from '../../../hooks/useHouses';
+import { useCandidates } from '../../../hooks/useCandidates';
+import { subscribeToRecentSessions, enableNewSession, closeHouseSession } from '../../../services/firebase/voting';
 import {
   startElection,
   pauseElection,
@@ -13,12 +15,15 @@ import {
 
 export default function ElectionControl() {
   const { election, loading: electionLoading } = useElection();
-  const { isVotingEnabled } = useVotingSession();
+  const { isHouseEnabled } = useVotingSession();
+  const { houses } = useHouses();
+  const { candidates } = useCandidates();
 
   const [electionNameInput, setElectionNameInput] = useState('');
   const [recentSessions, setRecentSessions] = useState<any[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
+  const [processingHouseId, setProcessingHouseId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!election?.id) return;
@@ -77,6 +82,7 @@ export default function ElectionControl() {
     setIsProcessing(true);
     try {
       await endElection();
+      window.electron.ipcRenderer.send('election-ended');
       toast.success('Election ended');
     } catch (err: any) {
       toast.error(err.message);
@@ -99,16 +105,28 @@ export default function ElectionControl() {
     }
   };
 
-  const handleEnableNextVoter = async () => {
+  const handleEnableHouse = async (houseId: string) => {
     if (!election?.id) return;
-    setIsProcessing(true);
+    setProcessingHouseId(houseId);
     try {
-      await enableNewSession(election.id);
-      toast.success('Ballot unit unlocked for next voter');
+      await enableNewSession(election.id, houseId);
+      toast.success('House voting enabled');
     } catch (err: any) {
       toast.error(err.message);
     } finally {
-      setIsProcessing(false);
+      setProcessingHouseId(null);
+    }
+  };
+
+  const handleCloseHouse = async (houseId: string) => {
+    setProcessingHouseId(houseId);
+    try {
+      await closeHouseSession(houseId);
+      toast.success('House voting closed');
+    } catch (err: any) {
+      toast.error(err.message);
+    } finally {
+      setProcessingHouseId(null);
     }
   };
 
@@ -125,6 +143,23 @@ export default function ElectionControl() {
         <span className="font-serif text-xl font-bold tracking-widest">{status}</span>
       </div>
     );
+  };
+
+  // Find last used session for timestamp display
+  const lastUsedSession = recentSessions.find(s => s.status === 'USED' && s.usedAt);
+  const lastVoteTime = lastUsedSession?.usedAt 
+    ? new Date(lastUsedSession.usedAt.toMillis()).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
+    : null;
+
+  // Helper: get house name by ID for session log
+  const getHouseName = (houseId: string): string => {
+    const house = houses.find(h => h.id === houseId);
+    return house ? house.name : houseId?.substring(0, 6) || '—';
+  };
+
+  // Helper: get candidate count for a house
+  const getCandidateCount = (houseId: string): number => {
+    return candidates.filter(c => c.houseId === houseId && !c.isDeleted).length;
   };
 
   return (
@@ -234,31 +269,82 @@ export default function ElectionControl() {
             </div>
           </section>
 
-          {/* VOTER SESSION CONTROL */}
+          {/* BALLOT AUTHORIZATION — PER-HOUSE CONTROLS */}
           <section className="bg-white border border-[#D4C9B0] p-8 flex flex-col">
             <h2 className="font-serif text-2xl font-bold text-[#1A1A2E] mb-6 uppercase tracking-wider border-b border-[#D4C9B0] pb-2">Ballot Authorization</h2>
             
-            <div className="flex-1 flex flex-col justify-center items-center text-center py-8 border border-[#D4C9B0] bg-[#F5F0E8] mb-6">
-              {isVotingEnabled ? (
-                <>
-                  <h3 className="font-serif text-2xl font-bold text-[#138808] mb-2">Voter Session is OPEN</h3>
-                  <p className="font-sans text-base text-[#6B7280] max-w-[80%]">The ballot unit is unlocked. Waiting for the current voter to cast their vote.</p>
-                </>
-              ) : (
-                <>
-                  <h3 className="font-serif text-2xl font-bold text-[#1A1A2E] mb-2">Ballot Unit Locked</h3>
-                  <p className="font-sans text-base text-[#6B7280] max-w-[80%]">Enable the next session to allow a voter to cast their ballot.</p>
-                </>
-              )}
-            </div>
+            {houses.length === 0 ? (
+              <div className="py-8 text-center text-[#6B7280] font-sans text-sm border border-[#D4C9B0] bg-[#F5F0E8]">
+                No houses configured yet. Add houses first.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {houses.map((house) => {
+                  const enabled = isHouseEnabled(house.id);
+                  const candidateCount = getCandidateCount(house.id);
+                  const isBusy = processingHouseId === house.id;
 
-            <button 
-              onClick={handleEnableNextVoter}
-              disabled={isProcessing || isVotingEnabled || status !== 'ACTIVE'}
-              className="w-full h-[64px] bg-[#FF6200] hover:bg-[#E65800] text-white font-serif text-xl font-bold uppercase tracking-wider border border-[#D4C9B0] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              Enable Next Voter
-            </button>
+                  return (
+                    <div
+                      key={house.id}
+                      className="flex items-center justify-between bg-[#F5F0E8] border border-[#D4C9B0] p-4"
+                    >
+                      {/* Left: color bar + house info */}
+                      <div className="flex items-center gap-4">
+                        <div className="w-1 h-10 shrink-0" style={{ backgroundColor: house.color }} />
+                        <div className="flex flex-col">
+                          <span className="font-sans text-base font-bold text-[#1A1A2E] uppercase tracking-wide">
+                            {house.name}
+                          </span>
+                          <span className="font-sans text-xs text-[#6B7280] mt-0.5">
+                            {candidateCount} candidate{candidateCount !== 1 ? 's' : ''}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Right: status badge + action button */}
+                      <div className="flex items-center gap-4">
+                        {/* Status badge */}
+                        {enabled ? (
+                          <div className="px-3 py-1 bg-[#138808]">
+                            <span className="text-white text-[11px] font-bold uppercase tracking-wider font-sans">● OPEN</span>
+                          </div>
+                        ) : (
+                          <div className="px-3 py-1 bg-[#6B7280]">
+                            <span className="text-white text-[11px] font-bold uppercase tracking-wider font-sans">○ CLOSED</span>
+                          </div>
+                        )}
+
+                        {/* Action button */}
+                        {enabled ? (
+                          <button
+                            onClick={() => handleCloseHouse(house.id)}
+                            disabled={isBusy || status !== 'ACTIVE'}
+                            className="w-[180px] h-[44px] bg-[#1A1A2E] hover:bg-[#0D0D1A] text-white font-sans text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            {isBusy ? 'Closing...' : 'Close Voting'}
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => handleEnableHouse(house.id)}
+                            disabled={isBusy || status !== 'ACTIVE'}
+                            className="w-[180px] h-[44px] bg-[#138808] hover:bg-[#0A4A04] text-white font-sans text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            {isBusy ? 'Enabling...' : 'Enable Voting'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {lastVoteTime && (
+              <p className="mt-4 text-center font-sans text-sm font-bold text-[#6B7280]">
+                Last vote cast at {lastVoteTime}
+              </p>
+            )}
           </section>
 
         </div>
@@ -279,7 +365,9 @@ export default function ElectionControl() {
                 recentSessions.map((session) => (
                   <div key={session.id} className="flex justify-between items-center p-3 border border-[#D4C9B0] bg-white">
                     <div>
-                      <div className="font-sans text-sm font-bold text-[#1A1A2E]">Session {session.id.substring(0, 6)}</div>
+                      <div className="font-sans text-sm font-bold text-[#1A1A2E]">
+                        {getHouseName(session.houseId)} — Session {session.id.substring(0, 6)}
+                      </div>
                       <div className="font-sans text-xs text-[#6B7280] mt-1">
                         Auth: {session.enabledAt ? new Date(session.enabledAt.toMillis()).toLocaleTimeString() : '--:--'}
                       </div>
@@ -288,9 +376,13 @@ export default function ElectionControl() {
                       <div className="px-3 py-1 bg-[#FF6200] text-white font-sans text-[11px] font-bold uppercase tracking-wider">
                         OPEN
                       </div>
-                    ) : (
+                    ) : session.status === 'USED' ? (
                       <div className="px-3 py-1 bg-[#138808] text-white font-sans text-[11px] font-bold uppercase tracking-wider">
                         VOTED
+                      </div>
+                    ) : (
+                      <div className="px-3 py-1 bg-[#6B7280] text-white font-sans text-[11px] font-bold uppercase tracking-wider">
+                        CLOSED
                       </div>
                     )}
                   </div>

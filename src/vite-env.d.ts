@@ -26,9 +26,20 @@ interface ElectronAPI {
   /**
    * Opens or focuses the Admin Window on demand.
    */
-  openAdminWindow: () => Promise<void>;
+  openAdminWindow: () => void;
+
+  /**
+   * Restores the voter kiosk window's alwaysOnTop mode.
+   */
+  restoreVoterKiosk: () => void;
 }
 
 interface Window {
   electronAPI: ElectronAPI;
+  electron: {
+    ipcRenderer: {
+      send(channel: string, ...args: any[]): void;
+      on(channel: string, func: (...args: any[]) => void): void;
+    };
+  };
 }

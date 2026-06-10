@@ -1,33 +1,35 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { subscribeToCurrentSession } from '../services/firebase/voting';
 import { useElection } from './useElection';
 
 // ---------------------------------------------------------------------------
 // useVotingSession Hook
-// Subscribes to the current ENABLED session for the active election.
+// Subscribes to ALL currently ENABLED sessions for the active election.
+// Returns a map of houseId → sessionId for every enabled house.
 // ---------------------------------------------------------------------------
 export function useVotingSession() {
   const { election } = useElection();
 
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [isVotingEnabled, setIsVotingEnabled] = useState(false);
+  const [enabledSessions, setEnabledSessions] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    // No election active — no session to listen for
+    // No election active — no sessions to listen for
     if (!election) {
-      setSessionId(null);
-      setIsVotingEnabled(false);
+      setEnabledSessions({});
       setLoading(false);
       return;
     }
 
     const unsubscribe = subscribeToCurrentSession(
       election.id,
-      (data) => {
-        setSessionId(data.sessionId);
-        setIsVotingEnabled(data.isVotingEnabled);
+      (sessions) => {
+        const map: Record<string, string> = {};
+        sessions.forEach((s) => {
+          map[s.houseId] = s.sessionId;
+        });
+        setEnabledSessions(map);
         setLoading(false);
         setError(null);
       },
@@ -41,5 +43,15 @@ export function useVotingSession() {
     return () => unsubscribe();
   }, [election?.id]);
 
-  return { sessionId, isVotingEnabled, loading, error };
+  const isHouseEnabled = useCallback(
+    (houseId: string): boolean => houseId in enabledSessions,
+    [enabledSessions]
+  );
+
+  const getSessionForHouse = useCallback(
+    (houseId: string): string | null => enabledSessions[houseId] ?? null,
+    [enabledSessions]
+  );
+
+  return { enabledSessions, loading, error, isHouseEnabled, getSessionForHouse };
 }

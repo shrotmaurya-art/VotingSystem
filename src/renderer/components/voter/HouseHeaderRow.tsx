@@ -3,9 +3,10 @@ import type { House } from '../../../types/index';
 interface HouseHeaderRowProps {
   house: House;
   sectionIndex: number;
+  isEnabled: boolean;
 }
 
-export default function HouseHeaderRow({ house, sectionIndex }: HouseHeaderRowProps) {
+export default function HouseHeaderRow({ house, sectionIndex, isEnabled }: HouseHeaderRowProps) {
   return (
     <div className="flex items-center justify-between bg-[var(--color-navy)] w-full border border-[var(--color-border-key)]">
       {/* Content wrapper with left padding for the accent bar */}
@@ -27,6 +28,17 @@ export default function HouseHeaderRow({ house, sectionIndex }: HouseHeaderRowPr
         <h3 className="text-white text-[18px] font-bold tracking-widest uppercase font-serif">
           {house.name}
         </h3>
+
+        {/* House voting status badge */}
+        {isEnabled ? (
+          <div className="ml-2 px-3 py-1 bg-[#138808] flex items-center gap-1.5">
+            <span className="text-white text-[10px] font-bold uppercase tracking-wider font-sans">● OPEN</span>
+          </div>
+        ) : (
+          <div className="ml-2 px-3 py-1 bg-[#6B7280] flex items-center gap-1.5">
+            <span className="text-white text-[10px] font-bold uppercase tracking-wider font-sans">🔒 LOCKED</span>
+          </div>
+        )}
       </div>
       
       {/* Section Label */}

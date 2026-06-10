@@ -1,7 +1,7 @@
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
-import type { Candidate, House, Election } from '../types/index';
+
 
 /**
  * Captures the target DOM element and exports it to a PDF.
@@ -32,62 +32,79 @@ export async function exportToPDF(): Promise<void> {
   pdf.save(`EVM_Results_${dateString}.pdf`);
 }
 
+import type { Election } from '../types/index';
+import type { HouseTally } from './analysis';
+
 /**
  * Creates and downloads an Excel file containing candidate and house results.
  */
 export function exportToExcel(
-  candidates: Candidate[],
-  houses: House[],
+  houseTallies: HouseTally[],
   election: Election
 ): void {
-  const totalVotes = Math.max(election.totalVotes || 1, 1);
+  const wb = XLSX.utils.book_new();
 
-  // Sheet 1: Candidate Results
-  const candidateData = candidates
-    .sort((a, b) => b.voteCount - a.voteCount)
-    .map((c, index) => {
-      const house = houses.find((h) => h.id === c.houseId);
-      const percentage = ((c.voteCount / totalVotes) * 100).toFixed(1) + '%';
+  // Create one sheet per house
+  houseTallies.forEach((tally) => {
+    const candidateData = tally.candidates.map((c, index) => {
+      const isWinner = index === 0 && c.voteCount > 0 ? '✓ WINNER' : '';
+      const percentage = tally.totalVotes > 0 
+        ? ((c.voteCount / tally.totalVotes) * 100).toFixed(1) + '%' 
+        : '0.0%';
+
       return {
         Rank: index + 1,
-        Name: c.name,
-        House: house?.name || 'Unknown',
+        'Candidate Name': c.name,
+        Position: c.position,
         Votes: c.voteCount,
         Percentage: percentage,
+        Winner: isWinner,
       };
     });
 
-  // Calculate total votes per house
-  const houseTotals = houses.map((house) => {
-    const votesForHouse = candidates
-      .filter((c) => c.houseId === house.id)
-      .reduce((sum, c) => sum + c.voteCount, 0);
-    
-    return {
-      id: house.id,
-      name: house.name,
-      totalVotes: votesForHouse,
-    };
-  }).sort((a, b) => b.totalVotes - a.totalVotes);
+    // Add a total row at the bottom
+    candidateData.push({
+      Rank: '' as any,
+      'Candidate Name': `TOTAL VOTES IN THIS HOUSE: ${tally.totalVotes}`,
+      Position: '',
+      Votes: '' as any,
+      Percentage: '',
+      Winner: '',
+    });
 
-  // Sheet 2: House Results
-  const houseData = houseTotals.map((h, index) => {
-    const percentage = ((h.totalVotes / totalVotes) * 100).toFixed(1) + '%';
+    const ws = XLSX.utils.json_to_sheet(candidateData);
+    
+    // Ensure sheet name is valid (max 31 chars, no illegal chars)
+    const safeSheetName = tally.house.name.replace(/[\\/*?:[\]]/g, '').substring(0, 31);
+    XLSX.utils.book_append_sheet(wb, ws, safeSheetName);
+  });
+
+  // Create Summary Sheet
+  const totalVotesCast = election.totalVotes || 0;
+  const summaryData = houseTallies.map((tally) => {
+    const percentage = totalVotesCast > 0 
+      ? ((tally.totalVotes / totalVotesCast) * 100).toFixed(1) + '%' 
+      : '0.0%';
+
     return {
-      Rank: index + 1,
-      House: h.name,
-      'Total Votes': h.totalVotes,
-      Percentage: percentage,
+      House: tally.house.name,
+      Winner: tally.winner ? tally.winner.name : 'No Winner',
+      'Winning Votes': tally.winner ? tally.winner.voteCount : 0,
+      'Total Votes': tally.totalVotes,
+      '%': percentage,
     };
   });
 
-  const wb = XLSX.utils.book_new();
+  summaryData.push({
+    House: 'GRAND TOTAL',
+    Winner: '',
+    'Winning Votes': '' as any,
+    'Total Votes': totalVotesCast,
+    '%': '100%',
+  });
 
-  const wsCandidates = XLSX.utils.json_to_sheet(candidateData);
-  XLSX.utils.book_append_sheet(wb, wsCandidates, 'Candidate Results');
-
-  const wsHouses = XLSX.utils.json_to_sheet(houseData);
-  XLSX.utils.book_append_sheet(wb, wsHouses, 'House Results');
+  const wsSummary = XLSX.utils.json_to_sheet(summaryData);
+  XLSX.utils.book_append_sheet(wb, wsSummary, 'Summary');
 
   const dateString = new Date().toISOString().split('T')[0];
   XLSX.writeFile(wb, `EVM_Results_${dateString}.xlsx`);
