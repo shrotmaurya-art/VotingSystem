@@ -36,6 +36,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
    */
   restoreVoterKiosk: () =>
     ipcRenderer.send('restore-voter-kiosk'),
+
+  /**
+   * Listens for the command to open the house visibility settings panel.
+   */
+  onOpenHouseSettings: (callback: () => void) =>
+    ipcRenderer.on('open-house-settings', () => callback()),
 });
 
 // Also expose standard electron.ipcRenderer for specific channels

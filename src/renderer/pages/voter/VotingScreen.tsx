@@ -12,7 +12,9 @@ import HouseHeaderRow from '../../components/voter/HouseHeaderRow';
 import CandidateVoteCard from '../../components/voter/CandidateVoteCard';
 import ConfirmVoteModal from '../../components/voter/ConfirmVoteModal';
 import VoteSuccessOverlay from '../../components/voter/VoteSuccessOverlay';
+import HouseVisibilityPanel from '../../components/voter/HouseVisibilityPanel';
 import type { Candidate, House } from '../../../types/index';
+
 
 // Beep sound — preloaded once via Howler.js
 const beepSound = new Howl({ src: ['/sounds/beep.mp3'], volume: 0.8 });
@@ -29,6 +31,8 @@ export default function VotingScreen() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [currentTime, setCurrentTime] = useState<string>('');
   const [isElectionEnded, setIsElectionEnded] = useState(false);
+  const [showHouseSettings, setShowHouseSettings] = useState(false);
+  const [visibilityKey, setVisibilityKey] = useState(0);
 
   // Listen for instant IPC signal when election ends
   useEffect(() => {
@@ -37,7 +41,37 @@ export default function VotingScreen() {
         setIsElectionEnded(true);
       });
     }
+
+    if (window.electronAPI?.onOpenHouseSettings) {
+      window.electronAPI.onOpenHouseSettings(() => {
+        setShowHouseSettings(true);
+      });
+    }
   }, []);
+
+  const handleSettingsSaved = () => {
+    setVisibilityKey(k => k + 1)        // Step 1 — first
+    setShowHouseSettings(false)          // Step 2 — second
+    window.electronAPI?.restoreVoterKiosk() // Step 3 — last
+  }
+
+  const visibleHouses = useMemo(() => {
+    try {
+      const raw = localStorage.getItem('evm-house-visibility')
+      if (!raw) return houses
+      const parsed = JSON.parse(raw)
+      const ids: string[] = parsed.visibleHouseIds ?? []
+      if (ids.length === 0) return houses
+      const filtered = houses.filter(h => ids.includes(h.id))
+      if (filtered.length === 0) return houses
+      return filtered
+    } catch {
+      return houses
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [houses, visibilityKey])
+
+
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -77,7 +111,7 @@ export default function VotingScreen() {
 
     // Proper cleanup of observer
     return () => observer.disconnect();
-  }, [houses, candidates, election]);
+  }, [visibleHouses, candidates, election]);
 
   // ---------------------------------------------------------------------------
   // Handlers
@@ -140,16 +174,17 @@ export default function VotingScreen() {
   // ---------------------------------------------------------------------------
   // Grouping Logic
   // ---------------------------------------------------------------------------
+
   const groupedCandidates = useMemo(() => {
     const groups: { house: House; candidates: Candidate[] }[] = [];
-    houses.forEach((house) => {
+    visibleHouses.forEach((house) => {
       const houseCandidates = candidates.filter((c) => c.houseId === house.id);
       if (houseCandidates.length > 0) {
         groups.push({ house, candidates: houseCandidates });
       }
     });
     return groups;
-  }, [houses, candidates]);
+  }, [visibleHouses, candidates, visibilityKey]);
 
   const loading = candidatesLoading || housesLoading || electionLoading || sessionLoading;
 
@@ -176,7 +211,7 @@ export default function VotingScreen() {
   }
 
   const selectedHouse = selectedCandidate 
-    ? houses.find(h => h.id === selectedCandidate.houseId) 
+    ? visibleHouses.find(h => h.id === selectedCandidate.houseId) 
     : null;
 
   // ---------------------------------------------------------------------------
@@ -278,36 +313,44 @@ export default function VotingScreen() {
           <div ref={scrollContainerRef} className="flex-1 overflow-y-auto p-8 custom-scrollbar relative">
             <div className="max-w-4xl mx-auto flex flex-col gap-10 pb-20">
               
-              {groupedCandidates.length === 0 ? (
+              {visibleHouses.length === 0 ? (
+                <div className="flex flex-col items-center justify-center h-64 border border-[var(--color-border-key)] bg-white gap-4">
+                  <span className="text-4xl">🖥</span>
+                  <p className="text-[var(--color-navy)] text-lg font-serif font-bold uppercase tracking-wider">NO HOUSES CONFIGURED</p>
+                  <p className="text-gray-500 text-sm">Press Ctrl+Shift+H to configure display settings</p>
+                </div>
+              ) : groupedCandidates.length === 0 ? (
                 <div className="flex items-center justify-center h-64 border border-[var(--color-border-key)] bg-white">
                   <p className="text-gray-500 text-sm font-bold uppercase tracking-wider">No candidates available</p>
                 </div>
               ) : (
-                groupedCandidates.map(({ house, candidates: houseCands }, sectionIndex) => (
-                  <section 
-                    key={house.id} 
-                    id={`house-section-${house.id}`}
-                    className="flex flex-col fade-in-section"
-                  >
-                    <HouseHeaderRow house={house} sectionIndex={sectionIndex + 1} isEnabled={isHouseEnabled(house.id)} />
-                    
-                    <div className="flex flex-col bg-white border-r border-y border-[var(--color-border-key)]">
-                      {/* Left color border for the whole section */}
-                      <div className="flex flex-col relative w-full border-l-4" style={{ borderColor: house.color }}>
-                        {houseCands.map((candidate, candidateIndex) => (
-                          <CandidateVoteCard
-                            key={candidate.id}
-                            candidate={candidate}
-                            house={house}
-                            isVotingEnabled={isHouseEnabled(house.id) && !isElectionEnded}
-                            onVoteClick={handleVoteClick}
-                            index={candidateIndex}
-                          />
-                        ))}
+                <div key={`voter-list-${visibilityKey}`}>
+                  {groupedCandidates.map(({ house, candidates: houseCands }, sectionIndex) => (
+                    <section 
+                      key={house.id} 
+                      id={`house-section-${house.id}`}
+                      className="flex flex-col fade-in-section"
+                    >
+                      <HouseHeaderRow house={house} sectionIndex={sectionIndex + 1} isEnabled={isHouseEnabled(house.id)} />
+                      
+                      <div className="flex flex-col bg-white border-r border-y border-[var(--color-border-key)]">
+                        {/* Left color border for the whole section */}
+                        <div className="flex flex-col relative w-full border-l-4" style={{ borderColor: house.color }}>
+                          {houseCands.map((candidate, candidateIndex) => (
+                            <CandidateVoteCard
+                              key={candidate.id}
+                              candidate={candidate}
+                              house={house}
+                              isVotingEnabled={isHouseEnabled(house.id) && !isElectionEnded}
+                              onVoteClick={handleVoteClick}
+                              index={candidateIndex}
+                            />
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  </section>
-                ))
+                    </section>
+                  ))}
+                </div>
               )}
 
             </div>
@@ -345,6 +388,18 @@ export default function VotingScreen() {
       {showSuccessOverlay && (
         <VoteSuccessOverlay />
       )}
+
+      <HouseVisibilityPanel
+        houses={houses}
+        isOpen={showHouseSettings}
+        onSave={handleSettingsSaved}
+        onClose={() => {
+          setShowHouseSettings(false);
+          if (window.electronAPI?.restoreVoterKiosk) {
+            window.electronAPI.restoreVoterKiosk();
+          }
+        }}
+      />
 
       {/* ── Hidden Admin Access Button ────────────────────────── */}
       <button

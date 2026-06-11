@@ -32,6 +32,11 @@ interface ElectronAPI {
    * Restores the voter kiosk window's alwaysOnTop mode.
    */
   restoreVoterKiosk: () => void;
+
+  /**
+   * Listens for the command to open the house visibility settings panel.
+   */
+  onOpenHouseSettings: (callback: () => void) => void;
 }
 
 interface Window {

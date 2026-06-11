@@ -306,6 +306,33 @@ function registerShortcuts(): void {
       adminWindow.moveTop();
     }
   });
+
+  // Ctrl+Shift+H — open House Visibility Settings Panel
+  globalShortcut.register('CommandOrControl+Shift+H', () => {
+    if (voterWindow && !voterWindow.isDestroyed()) {
+      // Temporarily exit kiosk to allow panel interaction
+      voterWindow.setKiosk(false);
+      voterWindow.setAlwaysOnTop(false);
+      // Send IPC to renderer to open the panel
+      voterWindow.webContents.send('open-house-settings');
+    }
+  });
+
+  // Ctrl+Shift+D — open DevTools for voter window
+  globalShortcut.register('CommandOrControl+Shift+D', () => {
+    if (voterWindow && !voterWindow.isDestroyed()) {
+      voterWindow.setKiosk(false);
+      voterWindow.setAlwaysOnTop(false);
+      voterWindow.webContents.openDevTools({ mode: 'detach' });
+    }
+  });
+
+  // Ctrl+Shift+F — open DevTools for admin window
+  globalShortcut.register('CommandOrControl+Shift+F', () => {
+    if (adminWindow && !adminWindow.isDestroyed()) {
+      adminWindow.webContents.openDevTools({ mode: 'detach' });
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------
