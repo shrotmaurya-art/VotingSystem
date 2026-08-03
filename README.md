@@ -220,7 +220,7 @@ IDLE → ACTIVE → PAUSED → ACTIVE → ENDED → IDLE (reset)
 
 ## 📄 License
 
-This project is private and intended for institutional use.
+This project is private and intended for institutional use only.
 
 ---
 
